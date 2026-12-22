@@ -1,0 +1,27 @@
+{
+  "_label": "offline_fallback",
+  "_description": "Offline PPI fallback used by the KhukuriOrchestrator target-discovery round when live STRING-db data is not queried. This is a small, hand-curated seed network for the Mycobacterium tuberculosis isoniazid-resistance / FAS-II pathway, NOT a database export. Scores are literature-based functional-association confidences on a 0-1 scale, not STRING-db combined physical-interaction scores.",
+  "_configured_in": "config/data_sources.yaml -> data_sources.ppi_interactions.offline_fallback",
+  "_todo": "Replace with a locally cached STRING-db export (see DataFetcher.fetch_string_ppi in src/target_discovery/data_fetcher.py) once live fetching is wired into the orchestrator.",
+  "_last_curated": "2024-06",
+  "interactions": [
+    {
+      "protein_a": "inhA",
+      "protein_b": "katG",
+      "score": 0.9,
+      "evidence": "Isoniazid prodrug activation (katG catalase-peroxidase) coupled to the primary target enoyl-ACP reductase inhA; core of the INH-resistance pathway."
+    },
+    {
+      "protein_a": "katG",
+      "protein_b": "ahpC",
+      "score": 0.7,
+      "evidence": "Oxidative-stress response compensation: ahpC promoter upregulation is a well-characterised compensatory mechanism in katG-deficient INH-resistant strains."
+    },
+    {
+      "protein_a": "inhA",
+      "protein_b": "fabD",
+      "score": 0.8,
+      "evidence": "Adjacent components of the type II fatty-acid synthesis (FAS-II) complex; inhA (enoyl-ACP reductase) and fabD (malonyl-CoA:ACP transacylase) operate in the same biosynthetic module."
+    }
+  ]
+}

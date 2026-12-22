@@ -36,6 +36,20 @@ data_sources:
     enabled: true
     source: "https://www.rcsb.org/pdb/rest/getCurrent"
     max_entries: 50
+
+  ppi_interactions:
+    enabled: true
+    # Offline fallback: small hand-curated functional-coupling seed set for
+    # the M. tuberculosis INH-resistance / FAS-II network. Used by the
+    # orchestrator target-discovery round. Scores are literature-based
+    # functional-association confidences, NOT STRING-db combined scores.
+    #
+    # TODO(string-db): fetch live PPIs via
+    #   src/target_discovery/data_fetcher.py -> DataFetcher.fetch_string_ppi()
+    # and cache the result locally so the orchestrator ranks targets on real
+    # interaction data instead of the curated seed set.
+    offline_fallback: "data/offline_ppi_fallback.json"
+    min_score: 0.4
     
   pubmed_papers:
     enabled: true

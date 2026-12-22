@@ -228,6 +228,72 @@ class KhukuriOrchestrator:
             "final_hypotheses": self.world_state.get_active_hypotheses()
         }
 
+    def _load_offline_ppi(self) -> Dict[tuple, float]:
+        """
+        Load the offline PPI fallback network for target discovery.
+
+        Reads the interaction file configured under
+        ``data_sources.ppi_interactions.offline_fallback`` in
+        ``config/data_sources.yaml``. The bundled file is a small,
+        clearly-labelled, hand-curated seed network (functional-coupling
+        scores, not STRING-db physical interaction scores).
+
+        TODO(string-db): make live STRING-db the primary source via
+        ``src/target_discovery/data_fetcher.DataFetcher.fetch_string_ppi``
+        with a local cache, and use this fallback only when the network
+        is unavailable.
+
+        Returns:
+            Dict mapping (protein_a, protein_b) -> score. Empty dict if the
+            configured file is missing or malformed (logged loudly).
+        """
+        import json
+        import os
+
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        config_path = os.path.join(root, "config", "data_sources.yaml")
+
+        try:
+            import yaml
+            with open(config_path) as f:
+                config = yaml.safe_load(f) or {}
+            ppi_cfg = (config.get("data_sources") or {}).get("ppi_interactions") or {}
+            fallback_rel = ppi_cfg.get("offline_fallback")
+            min_score = float(ppi_cfg.get("min_score", 0.4))
+            if not fallback_rel:
+                logger.error(
+                    "PPI offline fallback not configured in "
+                    "config/data_sources.yaml (data_sources.ppi_interactions)"
+                )
+                return {}
+
+            fallback_path = os.path.join(root, fallback_rel)
+            with open(fallback_path) as f:
+                payload = json.load(f)
+
+            if payload.get("_label") != "offline_fallback":
+                logger.error(
+                    "PPI fallback file %s is missing the 'offline_fallback' "
+                    "provenance label — refusing to use unlabelled data",
+                    fallback_path,
+                )
+                return {}
+
+            interactions = {
+                (i["protein_a"], i["protein_b"]): float(i["score"])
+                for i in payload.get("interactions", [])
+                if float(i.get("score", 0.0)) >= min_score
+            }
+            logger.info(
+                "Loaded %d curated PPI interactions from offline fallback %s "
+                "(hand-curated seed set, not STRING-db)",
+                len(interactions), fallback_rel,
+            )
+            return interactions
+        except (OSError, ValueError, KeyError) as exc:
+            logger.error("Failed to load offline PPI fallback: %s", exc)
+            return {}
+
     def _execute_tool_layer(self, strategy: Dict[str, Any], iteration: int) -> Dict[str, Any]:
         """
         Autonomous execution of computational tools based on agent strategy.
@@ -242,12 +308,15 @@ class KhukuriOrchestrator:
             logger.info("Auto-triggering Target Discovery...")
             from ..target_discovery.network_analyzer import NetworkAnalyzer
             from ..target_discovery.target_ranker import TargetRanker
-            
+
             analyzer = NetworkAnalyzer()
             ranker = TargetRanker(analyzer)
-            # Use real network analyzer logic with mock data for now
-            mock_ppi = {("inhA", "katG"): 0.9, ("katG", "ahpC"): 0.7, ("inhA", "fabD"): 0.8}
-            network = analyzer.build_ppi_network(mock_ppi)
+            # Offline PPI fallback: curated seed network configured in
+            # config/data_sources.yaml (data_sources.ppi_interactions).
+            # TODO(string-db): fetch live PPIs via
+            #   DataFetcher.fetch_string_ppi() with a local cache.
+            ppi_data = self._load_offline_ppi()
+            network = analyzer.build_ppi_network(ppi_data)
             targets = ranker.rank_targets()
             
             for t in targets[:3]:

@@ -388,7 +388,7 @@ py3Dmol>=2.0.0
 
 ## Status
 
-✅ Research-grade: 80+ files, ~5,000 lines, 0% mocks, 0% duplication  
+✅ Research-grade: 80+ files, ~5,000 lines; core simulation engines implemented and tested, with clearly-labelled curated seed data where live APIs are not yet wired (e.g. the offline PPI fallback in `config/data_sources.yaml` — real STRING-db integration is a TODO)  
 ✅ PINCER dual red team (mutation + HGT) — implemented and tested  
 ✅ KeyBox integration — voxel docking + inverse vector active site detection  
 ✅ LimitNumen integration — threat retrieval, literature mining, compound memory  
