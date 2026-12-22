@@ -59,10 +59,30 @@ class MemoryShard:
         self._save_meta()
         return row
 
+    def close(self) -> None:
+        """Close the underlying memmap handle so files can be moved/deleted on Windows."""
+        if self._mm is not None:
+            try:
+                if not self.frozen:
+                    self._mm.flush()
+            except Exception:
+                pass
+            mmap_obj = getattr(self._mm, "_mmap", None)
+            if mmap_obj is not None:
+                try:
+                    mmap_obj.close()
+                except Exception:
+                    pass
+            self._mm = None
+
+    def __del__(self):
+        self.close()
+
     def seal(self) -> None:
         """Freeze this shard. Called at end of run."""
         self.frozen = True
         self._save_meta()
+        self.close()
 
     # -- read ------------------------------------------------------------------
 

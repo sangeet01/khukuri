@@ -216,6 +216,16 @@ class KhukuriMemory:
 
         return sealed_name
 
+    def close(self) -> None:
+        """Close all open shard memmap handles."""
+        if getattr(self, "_hot", None) is not None:
+            self._hot.close()
+        for shard in getattr(self, "_frozen", ()):
+            shard.close()
+
+    def __del__(self):
+        self.close()
+
     def status(self) -> dict:
         """Summary of memory state -- useful for the autonomous loop's logging."""
         return {

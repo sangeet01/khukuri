@@ -214,6 +214,8 @@ class KhukuriKeyBox:
             self._pocket_loaded = False
             return
 
+        self.dim = dim
+        self.resolution = resolution
         self._engine = NibbleEngine(dim_x=dim, dim_y=dim, dim_z=dim,
                                     resolution=resolution)
         logger.info(
@@ -226,27 +228,53 @@ class KhukuriKeyBox:
         elif pdb_path:
             logger.warning(f"KhukuriKeyBox: PDB not found at {pdb_path}")
 
+    @staticmethod
+    def _pdb_centroid(pdb_path: str) -> Optional[Tuple[float, float, float]]:
+        """Compute geometric centroid of ATOM/HETATM coordinates in a PDB file."""
+        xs, ys, zs = [], [], []
+        with open(pdb_path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith(("ATOM  ", "HETATM")) and len(line) >= 54:
+                    try:
+                        xs.append(float(line[30:38]))
+                        ys.append(float(line[38:46]))
+                        zs.append(float(line[46:54]))
+                    except ValueError:
+                        continue
+        if not xs:
+            return None
+        n = float(len(xs))
+        return (sum(xs) / n, sum(ys) / n, sum(zs) / n)
+
     def _load_pocket(self):
         """Load and voxelise the binding pocket from PDB."""
         try:
             # Auto-detect binding site if no center provided
             if self.center == (0.0, 0.0, 0.0):
-                n_atoms = self._engine.load_full_protein(
-                    self.pdb_path, self.blur_radius
-                )
-                if n_atoms > 0:
-                    sites = self._engine.find_binding_sites(n_sites=1)
-                    if sites:
-                        self.center = sites[0]['center']
+                if hasattr(self._engine, "load_full_protein") and hasattr(self._engine, "find_binding_sites"):
+                    n_atoms = self._engine.load_full_protein(
+                        self.pdb_path, self.blur_radius
+                    )
+                    if n_atoms > 0:
+                        sites = self._engine.find_binding_sites(n_sites=1)
+                        if sites:
+                            self.center = sites[0]['center']
+                            logger.info(
+                                f"KhukuriKeyBox: active site auto-detected at "
+                                f"{self.center}  score={sites[0]['score']:.4f}  "
+                                f"(from {n_atoms} atoms)"
+                            )
+                            self._pocket_loaded = True
+                            self._detected_sites = sites
+                            return
+                else:
+                    centroid = self._pdb_centroid(self.pdb_path)
+                    if centroid is not None:
+                        self.center = centroid
                         logger.info(
-                            f"KhukuriKeyBox: active site auto-detected at "
-                            f"{self.center}  score={sites[0]['score']:.4f}  "
-                            f"(from {n_atoms} atoms)"
+                            f"KhukuriKeyBox: using PDB centroid {self.center} for pocket"
                         )
-                        self._pocket_loaded = True
-                        self._detected_sites = sites
-                        return
-            # Manual center provided — load just the pocket region
+            # Load pocket region via NibbleEngine.load_pdb_pocket
             n_atoms = self._engine.load_pdb_pocket(
                 self.pdb_path, self.center,
                 self.pocket_range, self.blur_radius
@@ -270,7 +298,15 @@ class KhukuriKeyBox:
         if not self._pocket_loaded:
             logger.warning("KhukuriKeyBox: load a protein first")
             return []
-        sites = self._engine.find_binding_sites(n_sites=n_sites)
+        if hasattr(self._engine, "find_binding_sites"):
+            sites = self._engine.find_binding_sites(n_sites=n_sites)
+        else:
+            sites = [{
+                "rank": 1,
+                "center": self.center,
+                "score": 0.5,
+                "channel_profile": {"hba": 0.0, "hbd": 0.0, "lipo": 0.0},
+            }]
         for s in sites:
             logger.info(
                 f"  Site {s['rank']}: center={s['center']}  "
@@ -312,7 +348,30 @@ class KhukuriKeyBox:
             if drug_system.molecule is None:
                 return 0.0
 
-            raw = self._engine.project_molecule(drug_system, self.center)
+            if hasattr(self._engine, "project_molecule"):
+                raw = self._engine.project_molecule(drug_system, self.center)
+            else:
+                # Rewire to real KeyBox NibbleEngine API: project_atom + compute_affinity
+                mol = drug_system.molecule
+                drug_engine = NibbleEngine(
+                    dim_x=self.dim, dim_y=self.dim, dim_z=self.dim,
+                    resolution=self.resolution,
+                )
+                coords = np.asarray(mol.coords, dtype=float)
+                if coords.size > 0:
+                    mol_center = coords.mean(axis=0)
+                    grid_half = (self.dim * self.resolution) / 2.0
+                    for idx, (ax, ay, az) in enumerate(coords):
+                        gx = float(ax - mol_center[0] + grid_half)
+                        gy = float(ay - mol_center[1] + grid_half)
+                        gz = float(az - mol_center[2] + grid_half)
+                        # Channel 0: steric, Channel 1: electrostatic, Channel 5: hydrophobic
+                        drug_engine.project_atom(gx, gy, gz, 0, 1.0)
+                        if idx < len(mol.charges) and mol.charges[idx] != 0.0:
+                            drug_engine.project_atom(gx, gy, gz, 1, float(mol.charges[idx]))
+                        if idx < len(mol.hydrophobicity) and mol.hydrophobicity[idx] > 0.0:
+                            drug_engine.project_atom(gx, gy, gz, 5, float(mol.hydrophobicity[idx]))
+                raw = float(self._engine.compute_affinity(drug_engine))
             normalised = self._normalise(raw)
             self._cache[smiles] = normalised
             return normalised

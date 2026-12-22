@@ -43,6 +43,7 @@ def test_full_lifecycle():
         ti.reinforce("t002", was_worst_case=False)
 
         sealed = ti._mem.commit_run()
+        ti._mem.close()
         print(f"\nRun 1 sealed -> {sealed}")
         print(f"Status: {ti.status()}")
 
@@ -136,6 +137,11 @@ def test_full_lifecycle():
         print(f"\n{'='*60}")
         print(f"  ALL TESTS PASSED")
         print(f"{'='*60}\n")
+
+        ti._mem.close()
+        ti2._mem.close()
+        cm._mem.close()
+        li._mem.close()
 
 
 if __name__ == "__main__":
