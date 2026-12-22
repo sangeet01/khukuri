@@ -161,11 +161,13 @@ def check_keybox() -> Dict:
                 sys.path.insert(0, p)
                 break
         from box.key.nibble_bridge import NibbleEngine
+        from src.integrations.keybox_bridge import _nibble_engine_mode
         engine = NibbleEngine(dim_x=10, dim_y=10, dim_z=10, resolution=1.0)
+        mode = _nibble_engine_mode(engine)
         return {
             "status": "ok",
-            "message": f"NibbleEngine initialised (mode={engine.mode})",
-            "details": {"mode": engine.mode},
+            "message": f"NibbleEngine initialised (mode={mode})",
+            "details": {"mode": mode},
         }
     except ImportError:
         return {"status": "degraded",

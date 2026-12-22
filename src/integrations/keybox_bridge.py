@@ -75,6 +75,24 @@ def _import_keybox():
 NibbleEngine, KeyBoxSystem, Molecule, MoleculeType = _import_keybox()
 KEYBOX_AVAILABLE = NibbleEngine is not None
 
+
+def _nibble_engine_mode(engine) -> str:
+    """
+    Best-effort description of the NibbleEngine backend.
+
+    Older KeyBox releases exposed a public 'mode' attribute on NibbleEngine
+    ("C-Native" / "NumPy-Fallback"). The current engine API removed it in
+    favour of a delegating proxy over NativeEngine/NumPyEngine, so fall back
+    to the underlying backend class name when the attribute is missing.
+    """
+    mode = getattr(engine, "mode", None)
+    if isinstance(mode, str) and mode:
+        return mode
+    backend = getattr(engine, "_engine", None) or getattr(engine, "backend", None)
+    if backend is not None:
+        return type(backend).__name__
+    return "unknown"
+
 if KEYBOX_AVAILABLE:
     logger.info(f"KeyBox bridge: NibbleEngine available")
 else:
@@ -198,7 +216,9 @@ class KhukuriKeyBox:
 
         self._engine = NibbleEngine(dim_x=dim, dim_y=dim, dim_z=dim,
                                     resolution=resolution)
-        logger.info(f"KhukuriKeyBox: NibbleEngine mode={self._engine.mode}")
+        logger.info(
+            f"KhukuriKeyBox: NibbleEngine mode={_nibble_engine_mode(self._engine)}"
+        )
 
         self._pocket_loaded = False
         if pdb_path and os.path.exists(pdb_path):
@@ -234,7 +254,7 @@ class KhukuriKeyBox:
             self._pocket_loaded = n_atoms > 0
             logger.info(
                 f"KhukuriKeyBox: pocket loaded "
-                f"({n_atoms} atoms, mode={self._engine.mode})"
+                f"({n_atoms} atoms, mode={_nibble_engine_mode(self._engine)})"
             )
         except Exception as exc:
             logger.error(f"KhukuriKeyBox: pocket load failed: {exc}")
