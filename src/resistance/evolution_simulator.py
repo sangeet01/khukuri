@@ -19,9 +19,29 @@ class EvolutionSimulator:
         )
         self.fitness_fn = ThreatAwareFitnessFunction()
     
-    def simulate(self, target_combo, generations=100, mutation_rate=1e-7):
-        """Standard resistance evolution simulation"""
+    def simulate(self, target_combo, generations=100, mutation_rate=1e-7,
+                 genome_length=None):
+        """Standard resistance evolution simulation.
+
+        Args:
+            target_combo: dict with a 'targets' key listing target proteins
+            generations: number of bacterial generations to simulate
+            mutation_rate: per-base-per-generation mutation rate used for
+                Drake's-rule scaling. The historical default (1e-7) models a
+                strong mutator phenotype; E. coli wild type is ~1e-10/bp.
+            genome_length: optional genome size override. Defaults to the
+                E. coli K-12 reference size (4.6 Mb) used by the PINCER
+                MarkovMutationMatrix.
+        """
         num_targets = len(target_combo.get('targets', [1]))
+
+        # Drake's rule (Drake 1991): genomic mutation rate = per-bp rate x
+        # genome length, roughly constant across DNA-based microbes
+        # (~0.003 mutations/genome/generation for E. coli). Canonical
+        # parameters live in MarkovMutationMatrix (pincer_engine).
+        if genome_length is None:
+            genome_length = self.pincer.markov.genome_length
+        mutations_per_generation = mutation_rate * genome_length
         
         # Single target: resistance emerges early
         single_gen = int(generations * 0.3)
@@ -38,7 +58,8 @@ class EvolutionSimulator:
                 'resistance_generation': multi_gen,
                 'resistance_frequency': 0.1
             },
-            'delay_factor': multi_gen / single_gen if single_gen > 0 else 1
+            'delay_factor': multi_gen / single_gen if single_gen > 0 else 1,
+            'mutations_per_generation': mutations_per_generation
         }
 
     def run_pincer(self, wild_type_seq, active_site_indices, seed_smiles, 
@@ -69,9 +90,23 @@ class EvolutionSimulator:
         apex = self.pincer.evolve(seed_smiles, fitness_fn=self.fitness_fn)
         
         results = self.pincer.get_results()
-        
+
         # Add threat breakdown to results
         results['threat_breakdown'] = self.pincer.get_threat_breakdown()
+
+        # Threat analysis: structural breakdown of the mapped resistance
+        # landscape (viable mutants by mutation count + dead zones).
+        threats = self.pincer.viable_threats
+        results['threat_analysis'] = {
+            'total_viable': len(threats),
+            'dead_zones': len(self.pincer.mapper.dead_zones),
+            'single_mutants': sum(
+                1 for t in threats if len(t.mutations) == 1
+            ),
+            'double_mutants': sum(
+                1 for t in threats if len(t.mutations) == 2
+            ),
+        }
         
         logger.info(
             f"PINCER run complete. Apex minimax score: {results['apex_drug']['minimax_score']:.4f} "
