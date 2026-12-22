@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="300" alt="Khukuri Virtual Lab Logo">
 </p>
 
-Khukuri is a production-grade, autonomous drug discovery platform designed for Antimicrobial Resistance (AMR). It integrates multi-agent orchestration, physics-based docking, and the PINCER counter-evolution engine.
+Khukuri is a research-grade, autonomous drug-discovery platform designed for Antimicrobial Resistance (AMR). It integrates multi-agent orchestration, physics-based docking, and the PINCER counter-evolution engine.
 
 ---
 
@@ -77,12 +77,12 @@ print(f"Apex Skeleton Key: {apex.smiles} (Minimax Score: {apex.minimax_score:.4f
 ```
 
 ### 2. Autonomous AMR Discovery (The Macro Loop)
-The primary entry point for drug discovery. This workflow automates target selection, compound generation, and PINCER analysis.
+The primary entry point for drug discovery. This workflow automates target selection, compound generation, multi-agent analysis and PINCER resistance prediction.
 
 ```python
 from src.workflows import run_amr_discovery
 
-# Discover compounds for M. tuberculosis with PINCER pre-computation
+# Discover compounds for M. tuberculosis
 results = run_amr_discovery(
     pathogen='Mycobacterium tuberculosis',
     priority='critical',
@@ -90,24 +90,44 @@ results = run_amr_discovery(
     n_iterations=3
 )
 
-print(f"PINCER threats mapped: {results['pincer_analysis']['viable_threats_count']}")
-print(f"Top recommendation: {results['recommendations'][0]['compound_id']}")
+print(f"Targets identified: {len(results['targets'])}")
+print(f"Iterations completed: {len(results['iterations'])}")
+print(f"Resistance profile: {results['resistance_profile']}")
+for rec in results['recommendations']:
+    print(f"Recommendation: {rec['type']} -> {rec['compound_id']}")
 ```
 
 ### 3. Molecular Docking & Binding Site Detection
-Physics-based validation of drug candidates against bacterial targets using AutoDock Vina.
+Physics-based validation of drug candidates against bacterial targets using AutoDock Vina. Requires the `vina` and `obabel` binaries on your PATH.
 
 ```python
-from src.docking import BindingSiteDetector, VinaWrapper
+from rdkit import Chem
+from rdkit.Chem import AllChem
+from src.docking import BindingSiteDetector, ReceptorPrep, VinaWrapper
 
-# Detect pockets in a protein structure
-detector = BindingSiteDetector()
-pockets = detector.detect_pockets("target.pdb")
+# 1. Download and clean a receptor structure
+prep = ReceptorPrep()
+pdb_file = prep.download_pdb('<pdb_id>', output_dir='data/pdb')
+receptor_pdb = prep.clean_receptor(pdb_file, output_file='data/pdb/receptor_clean.pdb')
 
-# Run docking
-vina = VinaWrapper()
-result = vina.dock("ligand.sdf", "target.pdbqt", pockets[0]['center'])
-print(f"Binding Affinity: {result['affinity']} kcal/mol")
+# 2. Detect the binding-site center from the structure
+detector = BindingSiteDetector(receptor_pdb)
+center = detector.auto_detect()                       # (x, y, z)
+pocket_residues = detector.get_pocket_residues(center, radius=10.0)
+
+# 3. Dock a ligand against a receptor in PDBQT format
+#    (convert the cleaned PDB once, e.g.: obabel receptor_clean.pdb -O receptor.pdbqt -xr)
+vina = VinaWrapper(
+    receptor_pdbqt='data/pdb/receptor.pdbqt',
+    binding_site=center,
+    box_size=(24, 24, 24),
+    exhaustiveness=8,
+)
+
+ligand = Chem.AddHs(Chem.MolFromSmiles('c1ccncc1'))
+AllChem.EmbedMolecule(ligand, randomSeed=42)   # docking needs a 3D conformer
+result = vina.dock_molecule(ligand, output_prefix='data/docking/ligand')
+print(f"Binding affinity: {result['score']} kcal/mol (poses: {result['output_file']})")
 ```
 
 ### 4. ADMET & Molecular Design
@@ -117,15 +137,15 @@ AI-driven molecule generation, fragment-based design, and property optimization.
 from src.molecule_design import MoleculeGenerator
 from src.admet import predict_admet
 
-# Generate candidates
+# Generate candidates (returns a list of canonical SMILES)
 generator = MoleculeGenerator()
-candidates = generator.generate(n_molecules=100)
+candidates = generator.generate_molecules(n_molecules=100)
 
-# Filter by drug-likeness
+# Filter by pharmacokinetics
 for smiles in candidates:
     props = predict_admet(smiles)
-    if props['drug_likeness'] > 0.8:
-        print(f"High-quality candidate: {smiles}")
+    if props['bioavailability'] > 0.6:
+        print(f"High-oral-bioavailability candidate: {smiles}")
 ```
 
 ### 5. World Model & Knowledge Graph
@@ -225,5 +245,5 @@ Khukuri Virtual Lab
 ## 📜 Version & Status
 
 **Version**: 3.0.0 (PINCER Counter-Evolution Update)
-**Status**: Production-ready ✓
+**Status**: Research-grade — in active development, not validated for regulatory submissions or clinical use
 **Author**: Khukuri Research Team
