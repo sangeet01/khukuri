@@ -105,64 +105,24 @@ else:
 
 def _smiles_to_keybox_molecule(smiles: str, molecule_type=None):
     """
-    Convert a SMILES string to a KeyBox Molecule object with
-    3D coordinates, partial charges and hydrophobicity.
+    Convert a SMILES string to a KeyBox Molecule.
+
+    Delegates to keybox's own designer factory
+    (create_enhanced_molecule_from_smiles), which returns a fully-specified
+    Molecule: embedded 3D conformations, tautomer handling and every
+    per-atom channel array the voxel engine consumes.
+
+    The previous hand-rolled construction passed a kwarg set
+    (molecule_type/logp) that no longer exists on keybox's 28-field Molecule
+    model, so every conversion raised and KhukuriKeyBox.score*() silently
+    returned 0.0 for all ligands.
     """
     if not KEYBOX_AVAILABLE:
         return None
-
     try:
-        from rdkit import Chem
-        from rdkit.Chem import AllChem, Descriptors
-        from rdkit.Chem import rdPartialCharges
-
-        mol = Chem.MolFromSmiles(smiles)
-        if mol is None:
-            return None
-
-        mol = Chem.AddHs(mol)
-        if AllChem.EmbedMolecule(mol, randomSeed=42) != 0:
-            # Fallback: distance geometry
-            AllChem.EmbedMolecule(mol, AllChem.ETKDGv3())
-        AllChem.UFFOptimizeMolecule(mol)
-        mol = Chem.RemoveHs(mol)
-
-        conf = mol.GetConformer()
-        coords = [
-            list(conf.GetAtomPosition(i))
-            for i in range(mol.GetNumAtoms())
-        ]
-
-        # Gasteiger partial charges
-        rdPartialCharges.ComputeGasteigerCharges(mol)
-        charges = [
-            float(mol.GetAtomWithIdx(i).GetDoubleProp('_GasteigerCharge'))
-            for i in range(mol.GetNumAtoms())
-        ]
-        # Replace NaN charges with 0
-        charges = [0.0 if (c != c) else c for c in charges]
-
-        # Per-atom hydrophobicity proxy (carbon=1, heteroatom=0)
-        hydro = [
-            1.0 if mol.GetAtomWithIdx(i).GetAtomicNum() == 6 else 0.0
-            for i in range(mol.GetNumAtoms())
-        ]
-
-        mw = Descriptors.MolWt(mol)
-        logp = Descriptors.MolLogP(mol)
-
-        mol_type = molecule_type or MoleculeType.DRUG
-
-        return Molecule(
-            smiles=smiles,
-            molecule_type=mol_type,
-            coords=coords,
-            charges=charges,
-            hydrophobicity=hydro,
-            molecular_weight=mw,
-            logp=logp,
-        )
-
+        from box.key.designer import create_enhanced_molecule_from_smiles
+        mol_type = molecule_type or MoleculeType.SMALL_MOLECULE
+        return create_enhanced_molecule_from_smiles(smiles, name=smiles, mol_type=mol_type)
     except Exception as exc:
         logger.warning(f"SMILES→Molecule failed for {smiles}: {exc}")
         return None
@@ -351,7 +311,11 @@ class KhukuriKeyBox:
             if hasattr(self._engine, "project_molecule"):
                 raw = self._engine.project_molecule(drug_system, self.center)
             else:
-                # Rewire to real KeyBox NibbleEngine API: project_atom + compute_affinity
+                # Real KeyBox NibbleEngine API:
+                #   project_atom(x, y, z, radius, channels[16]) + compute_affinity(drug_grid)
+                from box.key.nibble_bridge import (
+                    CH_STERIC_DEMAND, CH_ELEC_DEMAND, CH_LIPO_DEMAND,
+                )
                 mol = drug_system.molecule
                 drug_engine = NibbleEngine(
                     dim_x=self.dim, dim_y=self.dim, dim_z=self.dim,
@@ -360,17 +324,27 @@ class KhukuriKeyBox:
                 coords = np.asarray(mol.coords, dtype=float)
                 if coords.size > 0:
                     mol_center = coords.mean(axis=0)
-                    grid_half = (self.dim * self.resolution) / 2.0
+                    # Grid-frame alignment: the pocket engine maps world
+                    # coordinates so that (center - pocket_range) is the grid
+                    # origin — the pocket centre therefore sits at local
+                    # coordinate `pocket_range`, NOT at the grid centre.
+                    # Place the drug's centroid exactly there so both grids
+                    # are index-aligned for compute_affinity().
+                    drug_offset = self.pocket_range
+                    vdw = getattr(mol, "vdw_radii", None)
+                    vdw = list(vdw) if vdw is not None else []
                     for idx, (ax, ay, az) in enumerate(coords):
-                        gx = float(ax - mol_center[0] + grid_half)
-                        gy = float(ay - mol_center[1] + grid_half)
-                        gz = float(az - mol_center[2] + grid_half)
-                        # Channel 0: steric, Channel 1: electrostatic, Channel 5: hydrophobic
-                        drug_engine.project_atom(gx, gy, gz, 0, 1.0)
-                        if idx < len(mol.charges) and mol.charges[idx] != 0.0:
-                            drug_engine.project_atom(gx, gy, gz, 1, float(mol.charges[idx]))
-                        if idx < len(mol.hydrophobicity) and mol.hydrophobicity[idx] > 0.0:
-                            drug_engine.project_atom(gx, gy, gz, 5, float(mol.hydrophobicity[idx]))
+                        gx = float(ax - mol_center[0] + drug_offset)
+                        gy = float(ay - mol_center[1] + drug_offset)
+                        gz = float(az - mol_center[2] + drug_offset)
+                        channels = np.zeros(16, dtype=np.float32)
+                        channels[CH_STERIC_DEMAND] = 1.0
+                        if idx < len(mol.charges):
+                            channels[CH_ELEC_DEMAND] = float(mol.charges[idx])
+                        if idx < len(mol.hydrophobicity):
+                            channels[CH_LIPO_DEMAND] = float(mol.hydrophobicity[idx])
+                        radius = float(vdw[idx]) if idx < len(vdw) else 1.7
+                        drug_engine.project_atom(gx, gy, gz, radius, channels)
                 raw = float(self._engine.compute_affinity(drug_engine))
             normalised = self._normalise(raw)
             self._cache[smiles] = normalised
